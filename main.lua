@@ -1,7 +1,7 @@
 local tileset
 local quads = {}
 local canvas
-local scale = 1
+local scale = 2
 local TSIZE = 16
 local ground = {}
 local worm = {}
@@ -12,7 +12,12 @@ local wormDirection = {
 local gem = {
     x = 15,
     y = 10
-} 
+}
+local endPlate = {
+    x = 5,
+    y = 5
+}  
+local obstacles = {}  
 
 local tileExits = {{false, false, false, false}, {false, true, false, true}, {true, false, true, false},
                    {false, true, true, false}, {false, false, true, true}, {true, false, false, true},
@@ -56,6 +61,9 @@ function love.load()
     table.insert(quads.dirt, love.graphics.newQuad(7 * TSIZE, 3 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight))
 
     quads.dirtcover = love.graphics.newQuad(4 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
+    quads.obstacle = love.graphics.newQuad(5 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
+    quads.obstacle2wide1 = love.graphics.newQuad(6 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
+    quads.obstacle2wide2 = love.graphics.newQuad(7 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
 
     quads.gem = love.graphics.newQuad(0 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
 
@@ -77,51 +85,83 @@ function love.load()
 
     quads.gem = love.graphics.newQuad(0 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
     quads.gemshadow = love.graphics.newQuad(1 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
+    quads.endPlate = love.graphics.newQuad(2 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
+    quads.endPlate = love.graphics.newQuad(2 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
     quads.endplate = love.graphics.newQuad(2 * TSIZE, 4 * TSIZE, TSIZE, TSIZE, imageWidth, imageHeight)
 
-    gem = {
-        x = 15,
-        y = 8
-    }
     
-    worm = {{
-        x = 10,
-        y = 8
-    }, {
-        x = 9,
-        y = 8
-    }, {
-        x = 8,
-        y = 8
-    }, {
-        x = 7,
-        y = 8
-    }, {
-        x = 6,
-        y = 8
-    }, {
-        x = 5,
-        y = 8
-    }}
+    spawnEntities()
 
     for j = 1, 15 do
         ground[j] = {}
         for i = 1, 20 do
-            if j == gem.y and i == gem.x then
-                ground[j][i] = {false, true, false, true}
-            elseif j == gem.y and i + 1 == gem.x then
-                ground[j][i] = {false, true, false, false}
-            elseif j == gem.y and i - 1 == gem.x then
-                ground[j][i] = {false, false, false, true}
-            elseif j == worm[2].y and i == worm[2].x then
-                ground[j][i] = {false, true, false, false}
-            else
-                ground[j][i] = {false, false, false, false}
-            end
+            ground[j][i] = {false, false, false, false}
         end
     end
 
     canvas = love.graphics.newCanvas(320, 240)
+
+    
+    clearArea(endPlate.x, endPlate.y)
+    clearArea(gem.x, gem.y)
+    
+    
+    generateObstacles()
+end
+
+function spawnEntities()
+    local occupied = {}
+    
+    
+    repeat
+        endPlate.x = math.random(3, 18)
+        endPlate.y = math.random(3, 13)
+    until not occupied[endPlate.y * 20 + endPlate.x]
+    occupied[endPlate.y * 20 + endPlate.x] = true
+    
+    
+    repeat
+        gem.x = math.random(3, 18)
+        gem.y = math.random(3, 13)
+        
+        
+        local distSq = (gem.x - endPlate.x)^2 + (gem.y - endPlate.y)^2
+        
+    until not occupied[gem.y * 20 + gem.x] and distSq >= 64
+    occupied[gem.y * 20 + gem.x] = true
+    
+    
+    local wormHeadX, wormHeadY
+    repeat
+        
+        
+        wormHeadX = math.random(6, 19) 
+        wormHeadY = math.random(2, 14)
+    until not occupied[wormHeadY * 20 + wormHeadX]
+    
+    
+    worm = {}
+    for i = 0, 5 do
+        local x = wormHeadX - i
+        
+        
+        if x < 1 then
+            x = x + 20
+        end
+        
+        if occupied[wormHeadY * 20 + x] then
+            break
+        end
+        table.insert(worm, {x = x, y = wormHeadY})
+        occupied[wormHeadY * 20 + x] = true
+    end
+    
+    
+    if #worm < 2 then
+        worm = {{x = wormHeadX, y = wormHeadY}, {x = wormHeadX - 1, y = wormHeadY}}
+    end
+    
+    wormDirection = {x = 1, y = 0}
 end
 
 function love.keypressed(key)
@@ -146,6 +186,8 @@ function love.keypressed(key)
             x = 0,
             y = -1
         })
+    elseif key == 'r' then
+        resetLevel()
     end
 end
 
@@ -205,6 +247,100 @@ function getWormSegmentQuad(segmentIndex)
     end
 end
 
+function isObstacleAt(x, y)
+    for _, obstacle in ipairs(obstacles) do
+        if obstacle.x == x and obstacle.y == y then
+            return true
+        end
+    end
+    return false
+end
+
+function generateObstacles()
+    obstacles = {}
+    local placed = 0
+    local maxAttempts = 500
+    local attempts = 0
+    
+    
+    while placed < 30 and attempts < maxAttempts do
+        attempts = attempts + 1
+        local x = math.random(1, 20)
+        local y = math.random(1, 15)
+        
+        local exits = ground[y][x]
+        local hasOpenPath = exits[1] or exits[2] or exits[3] or exits[4]
+        
+        local occupied = false
+        for _, segment in ipairs(worm) do
+            if segment.x == x and segment.y == y then
+                occupied = true
+                break
+            end
+        end
+        
+        if not occupied and not (gem.x == x and gem.y == y) and 
+           not (endPlate.x == x and endPlate.y == y) and 
+           not isObstacleAt(x, y) and 
+           not hasOpenPath then
+            
+            table.insert(obstacles, {x = x, y = y, type = "normal"})
+            placed = placed + 1
+        end
+    end
+
+    
+    for i = 1, #obstacles do
+        local obsA = obstacles[i]
+        
+        
+        if obsA.type == "normal" then
+            for j = 1, #obstacles do
+                local obsB = obstacles[j]
+                
+                
+                if obsB.type == "normal" and obsB.y == obsA.y and obsB.x == obsA.x + 1 then
+                    
+                    if math.random() > 0.2 then
+                        obsA.type = "wideLeft"
+                        obsB.type = "wideRight"
+                    end
+                    break 
+                end
+            end
+        end
+    end
+end
+
+function clearArea(x, y)
+    
+    ground[y][x] = {true, true, true, true}
+    ground[y-1][x] = {true, true, false, true}
+    ground[y+1][x] = {false, true, true, true}
+    ground[y][x-1] = {true, false, true, true}
+    ground[y][x+1] = {true, true, true, false}
+    ground[y-1][x-1] = {true, false, false, true}
+    ground[y-1][x+1] = {true, true, false, false}
+    ground[y+1][x-1] = {false, false, true, true}
+    ground[y+1][x+1] = {false, true, true, false}
+end
+
+function resetLevel()
+    
+    for j = 1, 15 do
+        for i = 1, 20 do
+            ground[j][i] = {false, false, false, false}
+        end
+    end
+    
+    spawnEntities()
+    
+    clearArea(endPlate.x, endPlate.y)
+    clearArea(gem.x, gem.y)
+    
+    generateObstacles()
+end
+
 function moveWorm(wD)
     local head = worm[1]
     local newHead = {
@@ -212,14 +348,17 @@ function moveWorm(wD)
         y = head.y + wD.y
     }
 
-    
     for i, segment in ipairs(worm) do
         if newHead.x == segment.x and newHead.y == segment.y then
-            return 
+            return
         end
     end
 
     
+    if isObstacleAt(newHead.x, newHead.y) then
+        return
+    end
+
     local pushingGem = (newHead.x == gem.x and newHead.y == gem.y)
     local newGem = nil
     local oldGemX, oldGemY = gem.x, gem.y
@@ -228,53 +367,60 @@ function moveWorm(wD)
             x = gem.x + wD.x,
             y = gem.y + wD.y
         }
-        
+
         if newGem.x < 1 or newGem.x > 20 or newGem.y < 1 or newGem.y > 15 then
-            return 
+            return
         end
-        
+
         local gemExits = ground[newGem.y][newGem.x]
         if not (gemExits[1] or gemExits[2] or gemExits[3] or gemExits[4]) then
-            return 
+            return
         end
-        
+
         for i, segment in ipairs(worm) do
             if newGem.x == segment.x and newGem.y == segment.y then
-                return 
+                return
             end
+        end
+        
+        if isObstacleAt(newGem.x, newGem.y) then
+            return
         end
     end
 
-    
     if newHead.x < 1 or newHead.x > 20 or newHead.y < 1 or newHead.y > 15 then
-        return 
+        return
     end
 
-    
     table.insert(worm, 1, newHead)
 
-    
     if pushingGem then
         gem.x = newGem.x
         gem.y = newGem.y
+
         
+        if gem.x == endPlate.x and gem.y == endPlate.y then
+            resetLevel()
+            return
+        end
+
         if wD.x ~= 0 then
-            ground[oldGemY][oldGemX][2] = true 
-            ground[oldGemY][oldGemX][4] = true 
-            
+            ground[oldGemY][oldGemX][2] = true
+            ground[oldGemY][oldGemX][4] = true
+
             if wD.x == 1 then
-                ground[newGem.y][newGem.x][2] = true 
+                ground[newGem.y][newGem.x][2] = true
             else
-                ground[newGem.y][newGem.x][4] = true 
+                ground[newGem.y][newGem.x][4] = true
             end
         elseif wD.y ~= 0 then
-            ground[oldGemY][oldGemX][1] = true 
-            ground[oldGemY][oldGemX][3] = true 
-            
+            ground[oldGemY][oldGemX][1] = true
+            ground[oldGemY][oldGemX][3] = true
+
             if wD.y == 1 then
-                ground[newGem.y][newGem.x][3] = true 
+                ground[newGem.y][newGem.x][3] = true
             else
-                ground[newGem.y][newGem.x][1] = true 
+                ground[newGem.y][newGem.x][1] = true
             end
         end
     end
@@ -330,8 +476,9 @@ end
 
 function love.draw()
     love.graphics.setCanvas(canvas)
-    love.graphics.clear(44 / 256, 27 / 256, 46 / 256)
+    love.graphics.clear(44 / 255, 27 / 255, 46 / 255)
 
+    
     for j = 1, 15 do
         for i = 1, 20 do
             local exits = ground[j][i]
@@ -343,6 +490,9 @@ function love.draw()
     end
 
     
+    love.graphics.draw(tileset, quads.endplate, (endPlate.x - 1) * TSIZE, (endPlate.y - 1) * TSIZE)
+
+    
     for j = 2, 14 do
         for i = 2, 19 do
             local tl = ground[j - 1][i - 1]
@@ -350,17 +500,13 @@ function love.draw()
             local bl = ground[j][i - 1]
             local br = ground[j][i]
 
-            
-            if tl[4] and tl[1] and 
-            tr[2] and tr[1] and 
-            bl[4] and bl[3] and 
-            br[2] and br[3] then 
-                
+            if tl[4] and tl[1] and tr[2] and tr[1] and bl[4] and bl[3] and br[2] and br[3] then
                 love.graphics.draw(tileset, quads.dirtcover, ((i - 1) - (1 / 2)) * TSIZE, ((j - 1) - (1 / 2)) * TSIZE)
             end
         end
     end
 
+    
     for i, segment in ipairs(worm) do
         local quadIndex = getWormSegmentQuad(i)
         if quadIndex and quads.worm[quadIndex] then
@@ -368,16 +514,31 @@ function love.draw()
         end
     end
 
+    
+    for _, obstacle in ipairs(obstacles) do
+        local q = quads.obstacle 
+        
+        if obstacle.type == "wideLeft" then
+            q = quads.obstacle2wide1
+        elseif obstacle.type == "wideRight" then
+            q = quads.obstacle2wide2
+        end
+        
+        love.graphics.draw(tileset, q, (obstacle.x - 1) * TSIZE, (obstacle.y - 1) * TSIZE)
+    end
+
+    
     love.graphics.draw(tileset, quads.gemshadow, (gem.x - 1) * TSIZE, (gem.y - 1) * TSIZE)
     love.graphics.draw(tileset, quads.gem, (gem.x - 1) * TSIZE, (gem.y - 1) * TSIZE)
 
+    
     love.graphics.setCanvas()
 
-    love.resize(love.graphics.getWidth(), love.graphics.getHeight())
     local w, h = love.graphics.getWidth(), love.graphics.getHeight()
     local canvasWidth = 320 * scale
     local canvasHeight = 240 * scale
     local canvasX = (w - canvasWidth) / 2
     local canvasY = (h - canvasHeight) / 2
+    
     love.graphics.draw(canvas, canvasX, canvasY, 0, scale, scale)
 end
